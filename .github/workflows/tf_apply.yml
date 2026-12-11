@@ -2,6 +2,13 @@ name: Terraform apply
 on:
   workflow_call:
     inputs:
+      aws_role_arn:
+        description: >-
+          IAM role to assume with GitHub OIDC instead of using the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+          secrets. The calling workflow must grant `permissions: id-token: write`. Leave empty to keep using the secrets.
+        type: string
+        required: false
+        default: ""
       aws_default_region:
         description: AWS region for the state file
         type: string
@@ -28,8 +35,9 @@ env:
   ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
   ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
   ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
-  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+  # Static keys are only used when aws_role_arn is not set.
+  AWS_ACCESS_KEY_ID: ${{ inputs.aws_role_arn == '' && secrets.AWS_ACCESS_KEY_ID || '' }}
+  AWS_SECRET_ACCESS_KEY: ${{ inputs.aws_role_arn == '' && secrets.AWS_SECRET_ACCESS_KEY || '' }}
   AWS_DEFAULT_REGION: ${{ inputs.aws_default_region }}
   EC_API_KEY: ${{ secrets.EC_API_KEY }}
   GITHUB_OWNER: ${{ inputs.TF_GITHUB_OWNER }}
@@ -49,6 +57,48 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      # Opt-in GitHub OIDC auth. When aws_role_arn is set, static AWS keys are not used (see env above):
+      # the SDKs pick up AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE and call AssumeRoleWithWebIdentity.
+      # The token file is refreshed in the background so credentials can be renewed on long runs.
+      - name: Configure AWS credentials (OIDC)
+        if: inputs.aws_role_arn != ''
+        env:
+          AWS_ROLE_ARN_INPUT: ${{ inputs.aws_role_arn }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::error::aws_role_arn is set but this job can't request an OIDC token. Add 'permissions: id-token: write' (and contents: read, pull-requests: write) to the calling workflow."
+            exit 1
+          fi
+          token_file="${RUNNER_TEMP}/aws-web-identity-token"
+          # Only replaces the token file once a well-formed JWT has been fetched, so a failed
+          # background refresh keeps the previous token.
+          fetch_token() {
+            local response token
+            response="$(curl -sSf -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")" || return 1
+            token="$(printf '%s' "${response}" | sed -E 's/.*"value":"([^"]+)".*/\1/')"
+            [[ "${token}" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || return 1
+            printf '%s' "${token}" > "${token_file}.tmp" && mv "${token_file}.tmp" "${token_file}"
+          }
+          if ! fetch_token; then
+            echo "::error::Failed to fetch a GitHub OIDC token."
+            exit 1
+          fi
+          export -f fetch_token
+          export token_file
+          nohup bash -c 'while sleep 240; do fetch_token || true; done' >/dev/null 2>&1 &
+          {
+            echo "AWS_ROLE_ARN=${AWS_ROLE_ARN_INPUT}"
+            echo "AWS_WEB_IDENTITY_TOKEN_FILE=${token_file}"
+            echo "AWS_ROLE_SESSION_NAME=gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_ENV"
+          if command -v aws >/dev/null 2>&1; then
+            AWS_ROLE_ARN="${AWS_ROLE_ARN_INPUT}" AWS_WEB_IDENTITY_TOKEN_FILE="${token_file}" \
+              AWS_ROLE_SESSION_NAME="gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              aws sts get-caller-identity --query Arn --output text
+          fi
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v4
