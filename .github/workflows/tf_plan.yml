@@ -2,6 +2,14 @@ name: Terraform plan
 on:
   workflow_call:
     inputs:
+      azure_client_id:
+        description: >-
+          Client ID of an Azure managed identity (or app registration) with a federated credential for this repo.
+          When set, the azurerm provider authenticates with GitHub OIDC (ARM_USE_OIDC) instead of the ARM_CLIENT_SECRET
+          secret. The calling workflow must grant `permissions: id-token: write`. Leave empty to keep using the secret.
+        type: string
+        required: false
+        default: ""
       aws_role_arn:
         description: >-
           IAM role to assume with GitHub OIDC instead of using the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
@@ -27,8 +35,11 @@ on:
 
 env:
   ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-  ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-  ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+  # Azure: OIDC when azure_client_id is set (the azurerm provider reads ACTIONS_ID_TOKEN_REQUEST_* itself),
+  # otherwise the ARM_CLIENT_ID / ARM_CLIENT_SECRET secrets.
+  ARM_CLIENT_ID: ${{ inputs.azure_client_id != '' && inputs.azure_client_id || secrets.ARM_CLIENT_ID }}
+  ARM_CLIENT_SECRET: ${{ inputs.azure_client_id == '' && secrets.ARM_CLIENT_SECRET || '' }}
+  ARM_USE_OIDC: ${{ inputs.azure_client_id != '' }}
   ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
   # Static keys are only used when aws_role_arn is not set.
   AWS_ACCESS_KEY_ID: ${{ inputs.aws_role_arn == '' && secrets.AWS_ACCESS_KEY_ID || '' }}
