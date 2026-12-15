@@ -17,6 +17,7 @@ on:
         required: false
         default: ""
       slack_channel:
+        description: Slack channel name or ID
         type: string
         required: false
         default: "sdp-test-report"
@@ -94,7 +95,7 @@ jobs:
           echo "REPORT_TEXT=:crying_cat_face: No report found. Testing may have been skipped." >> $GITHUB_ENV
         fi
     - name: sdp-test-report-success
-      uses: slackapi/slack-github-action@v1.26.0
+      uses: slackapi/slack-github-action@v4.1.0
       if: env.WORKFLOW_CONCLUSION == 'success'
       env:
         REPO_NAME: ${{ github.repository }}
@@ -102,12 +103,14 @@ jobs:
         JOB: ${{ github.workflow }}
         LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         BRANCH_LINK: ${{ github.event.pull_request && github.head_ref || github.ref_name }}
-        SLACK_BOT_TOKEN: ${{ secrets.TEST_SLACK_BOT_TOKEN }}
         ARTIFACTS_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
       with:
-        channel-id: ${{ inputs.slack_channel }}
+        errors: true
+        method: chat.postMessage
+        token: ${{ secrets.TEST_SLACK_BOT_TOKEN }}
         payload: |
           {
+                "channel": ${{ toJSON(inputs.slack_channel) }},
                 "attachments": [
                   {
                     "color": "#14b942",
@@ -137,12 +140,15 @@ jobs:
                 ]
               }
     - name: sdp-test-report-fail
-      uses: slackapi/slack-github-action@v1.26.0
+      uses: slackapi/slack-github-action@v4.1.0
       if: env.WORKFLOW_CONCLUSION != 'success'
       with:
-          channel-id: ${{ inputs.slack_channel }}
+          errors: true
+          method: chat.postMessage
+          token: ${{ secrets.TEST_SLACK_BOT_TOKEN }}
           payload: |
             {
+              "channel": ${{ toJSON(inputs.slack_channel) }},
               "attachments": [
                 {
                   "color": "#f44336",
@@ -177,5 +183,4 @@ jobs:
         JOB: ${{ github.workflow }}
         LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         BRANCH_LINK: ${{ github.event.pull_request && github.head_ref || github.ref_name }}
-        SLACK_BOT_TOKEN: ${{ secrets.TEST_SLACK_BOT_TOKEN }}
         ARTIFACTS_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
