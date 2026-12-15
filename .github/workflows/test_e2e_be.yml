@@ -138,7 +138,7 @@ jobs:
           npm run e2e:backend -- -g "${{ inputs.tags }}"
         env:
           NODE_OPTIONS: ${{ steps.dd_trace_check.outputs.node_options }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-backend
