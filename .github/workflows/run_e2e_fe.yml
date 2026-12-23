@@ -87,6 +87,8 @@ on:
 
 env:
   # Test users
+  TEST_HTTP_AUTH_USER: ${{ secrets.TEST_HTTP_AUTH_USER }}
+  TEST_HTTP_AUTH_PASS: ${{ secrets.TEST_HTTP_AUTH_PASS }}
   BE_ADMIN_USER: ${{ secrets.TEST_BE_ADMIN_USER }}
   BE_ADMIN_PASS: ${{ secrets.TEST_BE_ADMIN_PASS }}
   BE_APPROVER_USER: ${{ secrets.TEST_BE_APPROVER_USER }}
